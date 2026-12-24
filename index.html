@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>filerskeepers eLearning · Private preview</title>
+<style>
+  :root { --ink:#181818; --body:#555452; --brand:#46d2c4; --deep:#37a29a; --rule:#d3d0cc; --canvas:#fdfcfb; --error:#ce5941; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: var(--canvas); color: var(--ink);
+         font: 16px/1.5 Poppins, "Segoe UI", system-ui, -apple-system, sans-serif; padding: 24px; }
+  main { width: 100%; max-width: 400px; background: #fff; border: 1px solid #d3d0cc80; border-radius: 16px;
+         padding: 40px 32px 32px; box-shadow: 0 10px 24px #1818181a; }
+  .mark { width: 44px; height: 44px; border-radius: 12px; background: var(--brand); display: grid; place-items: center; margin-bottom: 24px; }
+  .mark svg { width: 22px; height: 22px; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 6px; font-weight: 600; }
+  p { margin: 0 0 24px; color: var(--body); font-size: 15px; }
+  label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 8px; }
+  input { width: 100%; height: 48px; padding: 0 14px; font: inherit; color: var(--ink); background: #fff;
+          border: 1px solid var(--rule); border-radius: 10px; outline: none; }
+  input:focus { border-color: var(--deep); box-shadow: 0 0 0 3px #46d2c440; }
+  input[aria-invalid="true"] { border-color: var(--error); }
+  button { margin-top: 16px; width: 100%; height: 48px; border: 0; border-radius: 10px; background: var(--ink);
+           color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--deep); }
+  button:disabled { opacity: .6; cursor: progress; }
+  button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+  .msg { min-height: 21px; margin: 10px 0 0; font-size: 14px; color: var(--error); }
+  .msg.info { color: var(--body); }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#181818" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+  </div>
+  <h1>Private preview</h1>
+  <p>This filerskeepers eLearning course preview is password protected. Enter the password you were given.</p>
+  <form id="f" novalidate>
+    <label for="pw">Password</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus aria-describedby="msg" />
+    <button id="go" type="submit">View course</button>
+    <div id="msg" class="msg" role="status" aria-live="polite"></div>
+  </form>
+  <noscript><p class="msg">Please turn on JavaScript to unlock this preview.</p></noscript>
+</main>
+<script>
+(() => {
+  const CACHE = "fk-preview-c2961866061b";
+  const TYPES = { html:"text/html; charset=utf-8", js:"text/javascript", css:"text/css", json:"application/json",
+    txt:"text/plain; charset=utf-8", svg:"image/svg+xml", png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg",
+    webp:"image/webp", ico:"image/x-icon", woff:"font/woff", woff2:"font/woff2", mp4:"video/mp4" };
+  const scope = new URL(".", location.href).pathname;
+  const f = document.getElementById("f"), pw = document.getElementById("pw"),
+        go = document.getElementById("go"), msg = document.getElementById("msg");
+  const say = (t, info) => { msg.textContent = t; msg.className = "msg" + (info ? " info" : ""); };
+
+  const BROWSERS = "Open the link in Chrome, Edge, Firefox or Safari, in a normal (not private) window.";
+  if (!window.crypto || !crypto.subtle || !window.caches || !("serviceWorker" in navigator)) {
+    say("This browser can't open the preview. " + BROWSERS);
+    go.disabled = true; return;
+  }
+  // Register early, but if it fails (network hiccup, blocked) try again on submit instead of failing forever.
+  let swReady = null;
+  const registerSW = () => (swReady ||= navigator.serviceWorker.register(scope + "sw.js", { scope })
+    .then(() => navigator.serviceWorker.ready)
+    .catch((err) => { swReady = null; throw err; }));
+  registerSW().catch(() => {});
+  const step = async (name, fn) => {
+    try { return await fn(); } catch (err) { err.step = name; throw err; }
+  };
+
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!pw.value) { pw.setAttribute("aria-invalid", "true"); say("Enter the password."); pw.focus(); return; }
+    go.disabled = true; pw.removeAttribute("aria-invalid"); say("Unlocking…", true);
+    try {
+      const buf = await step("download", async () => {
+        const res = await fetch(scope + "site.enc", { cache: "no-store" });
+        if (!res.ok) throw new Error("site.enc " + res.status);
+        return new Uint8Array(await res.arrayBuffer());
+      });
+      const hlen = new DataView(buf.buffer).getUint32(0);
+      const head = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + hlen)));
+      const body = buf.subarray(4 + hlen);
+      const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw.value), "PBKDF2", false, ["deriveKey"]);
+      const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: b64(head.salt), iterations: head.iterations },
+        base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      let plain;
+      try { plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(head.iv) }, key, body)); }
+      catch { go.disabled = false; pw.setAttribute("aria-invalid", "true"); pw.select(); say("That password isn't right. Try again."); return; }
+      say("Opening the website…", true);
+      // Plaintext layout: [u32 index length][JSON index {path: [offset, length]}][file bytes…]
+      const ilen = new DataView(plain.buffer).getUint32(0);
+      const index = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + ilen)));
+      const data = plain.subarray(4 + ilen);
+      await step("serviceworker", async () => {
+        await registerSW();
+        if (!navigator.serviceWorker.controller) {
+          await new Promise((resolve) => {
+            navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
+            setTimeout(resolve, 3000);
+          });
+        }
+      });
+      await step("storage", async () => {
+        await caches.delete(CACHE);
+        const cache = await caches.open(CACHE);
+        await Promise.all(Object.entries(index).map(([path, [off, len]]) => {
+          const ext = path.split(".").pop().toLowerCase();
+          return cache.put(scope + path, new Response(data.slice(off, off + len),
+            { headers: { "Content-Type": TYPES[ext] || "application/octet-stream" } }));
+        }));
+      });
+      location.replace(scope + location.hash);
+    } catch (err) {
+      console.error("Preview unlock failed at step:", err.step || "unpack", err);
+      go.disabled = false;
+      say({
+        download: "The preview couldn't be downloaded. Check your connection and try again.",
+        serviceworker: "Your browser blocked the preview from starting (service workers are turned off, often in private windows or by privacy settings or extensions). " + BROWSERS,
+        storage: "Your browser didn't allow the preview to be stored. Free up some disk space or leave private browsing, then try again.",
+      }[err.step] || "Something went wrong opening the preview. Reload the page and try again.");
+    }
+  });
+})();
+</script>
+</body>
+</html>
