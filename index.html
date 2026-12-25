@@ -48,7 +48,7 @@
 </main>
 <script>
 (() => {
-  const CACHE = "fk-preview-f11a99d6d1e2";
+  const CACHE = "fk-preview-d982fc990295";
   const TYPES = { html:"text/html; charset=utf-8", js:"text/javascript", css:"text/css", json:"application/json",
     txt:"text/plain; charset=utf-8", svg:"image/svg+xml", png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg",
     webp:"image/webp", ico:"image/x-icon", woff:"font/woff", woff2:"font/woff2", mp4:"video/mp4" };
@@ -77,26 +77,23 @@
     if (!pw.value) { pw.setAttribute("aria-invalid", "true"); say("Enter the password."); pw.focus(); return; }
     go.disabled = true; pw.removeAttribute("aria-invalid"); say("Unlocking…", true);
     try {
-      const buf = await step("download", async () => {
-        const res = await fetch(scope + "site.enc", { cache: "no-store" });
-        if (!res.ok) throw new Error("site.enc " + res.status);
+      const get = (name) => step("download", async () => {
+        const res = await fetch(scope + name, { cache: "no-store" });
+        if (!res.ok) throw new Error(name + " " + res.status);
         return new Uint8Array(await res.arrayBuffer());
       });
-      const hlen = new DataView(buf.buffer).getUint32(0);
-      const head = JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + hlen)));
-      const body = buf.subarray(4 + hlen);
       const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+      const text = (b) => new TextDecoder().decode(b);
+      // site.enc is a small locked list of the parts, so a wrong password is caught before the big download.
+      const head = JSON.parse(text(await get("site.enc")));
       const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw.value), "PBKDF2", false, ["deriveKey"]);
       const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: b64(head.salt), iterations: head.iterations },
         base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-      let plain;
-      try { plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(head.iv) }, key, body)); }
+      const open = async (iv, bytes) => new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(iv) }, key, bytes));
+      let parts;
+      try { parts = JSON.parse(text(await open(head.iv, b64(head.index)))); }
       catch { go.disabled = false; pw.setAttribute("aria-invalid", "true"); pw.select(); say("That password isn't right. Try again."); return; }
-      say("Opening the website…", true);
-      // Plaintext layout: [u32 index length][JSON index {path: [offset, length]}][file bytes…]
-      const ilen = new DataView(plain.buffer).getUint32(0);
-      const index = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + ilen)));
-      const data = plain.subarray(4 + ilen);
+      say("Downloading the course…", true);
       await step("serviceworker", async () => {
         await registerSW();
         if (!navigator.serviceWorker.controller) {
@@ -106,16 +103,23 @@
           });
         }
       });
-      await step("storage", async () => {
-        await caches.delete(CACHE);
-        const cache = await caches.open(CACHE);
-        await Promise.all(Object.entries(index).map(([path, [off, len]]) => {
-          const ext = path.split(".").pop().toLowerCase();
-          return cache.put(scope + path, new Response(data.slice(off, off + len),
-            { headers: { "Content-Type": TYPES[ext] || "application/octet-stream" } }));
+      const cache = await step("storage", async () => { await caches.delete(CACHE); return caches.open(CACHE); });
+      const put = (path, bytes) => step("storage", () => cache.put(scope + path, new Response(bytes,
+        { headers: { "Content-Type": TYPES[path.split(".").pop().toLowerCase()] || "application/octet-stream" } })));
+      // One part at a time, to keep memory use low. index.html is stored last: until it is there,
+      // the locked page keeps showing, so a download that stops halfway never leaves half a course.
+      let start;
+      for (const [i, part] of parts.entries()) {
+        if (parts.length > 1) say(`Downloading the course… part ${i + 1} of ${parts.length}`, true);
+        const data = await open(part.iv, await get(part.name));
+        await Promise.all(Object.entries(part.files).map(([path, [off, len]]) => {
+          const bytes = data.slice(off, off + len);
+          if (path === "index.html") { start = bytes; return; }
+          return put(path, bytes);
         }));
-      });
-      location.replace(scope + location.hash);
+      }
+      await put("index.html", start);
+      location.reload();   // keeps a link to a lesson; going to the same address with a # would not load anything
     } catch (err) {
       console.error("Preview unlock failed at step:", err.step || "unpack", err);
       go.disabled = false;
